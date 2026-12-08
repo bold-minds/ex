@@ -1,7 +1,7 @@
 # ex — structured, chainable errors for Go
 
 [![tests](https://github.com/bold-minds/ex/actions/workflows/test.yaml/badge.svg?branch=main)](https://github.com/bold-minds/ex/actions/workflows/test.yaml)
-[![Coverage](https://img.shields.io/endpoint?url=https://gist.githubusercontent.com/bold-admin/c7074f035bc8222b560455348e2d1704/raw/coverage.json)](https://github.com/bold-minds/ex/actions/workflows/test.yaml)
+[![Coverage](https://img.shields.io/endpoint?url=https://gist.githubusercontent.com/clairevnext/7e6dab674b565424f9cdb6be677b8b50/raw/coverage.json)](https://github.com/bold-minds/ex/actions/workflows/test.yaml)
 [![Go Reference](https://pkg.go.dev/badge/github.com/bold-minds/ex.svg)](https://pkg.go.dev/github.com/bold-minds/ex)
 [![License: MIT](https://img.shields.io/github/license/bold-minds/ex)](LICENSE)
 
