@@ -1,393 +1,219 @@
-# Go Exception Library
+# ex — structured, chainable errors for Go
 
-[![Go Reference](https://pkg.go.dev/badge/github.com/bold-minds/ex.svg)](https://pkg.go.dev/github.com/bold-minds/ex)
-[![Build](https://img.shields.io/github/actions/workflow/status/bold-minds/ex/test.yaml?branch=main&label=tests)](https://github.com/bold-minds/ex/actions/workflows/test.yaml)
-[![Go Version](https://img.shields.io/github/go-mod/go-version/bold-minds/ex)](go.mod)
+[![tests](https://github.com/bold-minds/ex/actions/workflows/test.yaml/badge.svg?branch=main)](https://github.com/bold-minds/ex/actions/workflows/test.yaml)
 [![Coverage](https://img.shields.io/endpoint?url=https://gist.githubusercontent.com/bold-admin/c7074f035bc8222b560455348e2d1704/raw/coverage.json)](https://github.com/bold-minds/ex/actions/workflows/test.yaml)
+[![Go Reference](https://pkg.go.dev/badge/github.com/bold-minds/ex.svg)](https://pkg.go.dev/github.com/bold-minds/ex)
+[![License: MIT](https://img.shields.io/github/license/bold-minds/ex)](LICENSE)
 
-A high-performance, idiomatic Go library for structured exception handling with full compatibility with Go's standard `errors` package.
+An `Exception` is an error with a category, a numeric ID and an optional
+inner error, and it works with `errors.Is`, `errors.As` and `errors.Unwrap`.
 
-## ✨ Features
+## Why
 
-- 🔗 **Full `errors.Is` and `errors.As` compatibility**
-- 🎯 **Structured error codes** with predefined categories and room for custom codes
-- 🔄 **Error chaining** with inner error support
-- 📝 **Idiomatic Go error formatting**
-- 🧪 **Comprehensive test coverage**
-- 🛡️ **Immutable error structures** (safe to share across goroutines)
-- 🔍 **Enhanced debugging** with string representations
-- ⚡ **Lean hot path**: simple string concatenation, no `fmt.Sprintf`, no reflection
+Handlers often need more than an error string: which kind of failure it
+was (bad input, not logged in, not allowed, our fault) and a status code to
+return, while keeping the original cause for logs and `errors.Is`. `ex`
+carries those fields on an immutable value with no dependencies beyond the
+standard library.
 
-## 🚀 Quick Start
-
-### Installation
+## Install
 
 ```bash
 go get github.com/bold-minds/ex
 ```
 
-### Basic Usage
+Requires Go 1.24 or later (see `go.mod`).
+
+## Quick start
 
 ```go
 package main
 
 import (
-    "fmt"
-    "errors"
-    "github.com/bold-minds/ex"
+	"errors"
+	"fmt"
+
+	"github.com/bold-minds/ex"
 )
 
+var errTimeout = errors.New("connection timeout")
+
+func loadUser(id int) error {
+	return ex.New(ex.ExTypeApplicationFailure, 500, "loading user").
+		WithInnerError(errTimeout)
+}
+
 func main() {
-    // Create a basic exception
-    err := ex.New(ex.ExTypeIncorrectData, 400, "Invalid user input")
-    fmt.Println(err) // Output: Invalid user input
-    
-    // Create with inner error
-    dbErr := errors.New("connection timeout")
-    appErr := ex.New(ex.ExTypeApplicationFailure, 500, "Database operation failed").
-        WithInnerError(dbErr)
-    fmt.Println(appErr) // Output: Database operation failed: connection timeout
-    
-    // Use with Go's standard error handling
-    if errors.Is(appErr, dbErr) {
-        fmt.Println("Found database error in chain")
-    }
-    
-    var exc ex.Exception
-    if errors.As(appErr, &exc) {
-        fmt.Printf("Exception: %s (Code: %s, ID: %d)\n", 
-            exc.Message(), exc.Code(), exc.ID())
-    }
+	err := loadUser(42)
+	fmt.Println(err)
+
+	// The inner error is still reachable through the chain.
+	fmt.Println(errors.Is(err, errTimeout))
+
+	// Recover the structured fields.
+	var exc ex.Exception
+	if errors.As(err, &exc) {
+		fmt.Printf("code=%s id=%d message=%q\n", exc.Code(), exc.ID(), exc.Message())
+	}
 }
 ```
 
-## 📖 API Reference
+Output:
 
-### Exception Types
+```text
+loading user: connection timeout
+true
+code=ApplicationFailure id=500 message="loading user"
+```
 
-Predefined error categories for consistent error handling:
+## API
+
+### `type ExType int`
+
+The failure category. The predefined values start at 1; `ExType(0)` is
+reserved.
 
 ```go
 const (
-    ExTypeIncorrectData      // Invalid, missing, or conflicting data
-    ExTypeLoginRequired      // Authentication required
-    ExTypePermissionDenied   // Insufficient permissions  
-    ExTypeApplicationFailure // Application logic errors
+	ExTypeIncorrectData      ExType = iota + 1 // data is invalid, missing or conflicting
+	ExTypeLoginRequired                        // the action requires authentication
+	ExTypePermissionDenied                     // the action requires further permission(s)
+	ExTypeApplicationFailure                   // the application tried to perform an invalid action
 )
 ```
 
-#### Custom Error Codes
+`func (et ExType) String() string` returns `IncorrectData`,
+`LoginRequired`, `PermissionDenied`, `ApplicationFailure`, `Invalid(0)` for
+the zero value, and `Unknown(N)` for any other value.
 
-You can also use custom error codes by casting any int to ExType:
+Any positive int works as a custom code:
 
 ```go
-// Use your existing error code groupings
-customCode := ex.ExType(42)
-exc := ex.New(customCode, 500, "Custom domain error")
+const ExTypeQuotaExceeded ex.ExType = 100
 
-// Or directly inline
-exc := ex.New(ex.ExType(1), 400, "Your existing code 1")
-exc := ex.New(ex.ExType(999), 500, "Your existing code 999")
+a := ex.New(ExTypeQuotaExceeded, 429, "monthly quota used up")
+b := ex.New(ex.ExType(1), 400, "same as ExTypeIncorrectData")
+c := ex.New(ex.ExType(0), 500, "zero code")
 
-// Custom codes show as "Unknown(N)" in string representation
-fmt.Println(ex.ExType(42).String()) // Output: "Unknown(42)"
+fmt.Println(a.Code(), a.Code() == ExTypeQuotaExceeded) // Unknown(100) true
+fmt.Println(b.Code(), b.Code() == ex.ExTypeIncorrectData) // IncorrectData true
+fmt.Println(c.Code()) // Invalid(0)
 ```
 
-This preserves your existing error code organization while gaining type safety and structured error handling.
+### `type Exception`
 
-### Core Functions
+An immutable value: no method changes the receiver, so an `Exception` is
+safe to share between goroutines.
 
-#### `New(code ExType, id int, message string) Exception`
+| Function or method | Returns |
+|--------------------|---------|
+| `func New(code ExType, id int, message string) Exception` | A new Exception with no inner error. `id` is typically an HTTP status or an application error number. |
+| `func (e Exception) Code() ExType` | The category. |
+| `func (e Exception) ID() int` | The numeric ID. |
+| `func (e Exception) Message() string` | The message, without the inner error. |
+| `func (e Exception) InnerError() error` | The wrapped error, or nil. |
+| `func (e Exception) WithInnerError(err error) Exception` | A copy with `err` as the inner error (nil clears it); `e` is unchanged. |
+| `func (e Exception) Error() string` | See below. |
+| `func (e Exception) Unwrap() error` | The inner error, for `errors.Is`, `errors.As` and `errors.Unwrap`. |
+| `func (e Exception) Is(target error) bool` | See below. |
 
-Creates a new exception with the specified error code, ID, and message.
+**`Error()`** returns `"message: inner"` when both the message and the inner
+error's text are non-empty, the inner error's text alone when the message is
+empty, and otherwise the message alone (so never a leading or trailing
+colon). An inner error whose text is empty is still returned by `Unwrap`
+and `InnerError`.
+
+**`Is(target)`** is what `errors.Is` calls at each Exception in a chain. It
+returns true when `target` is an `Exception` with the same `Code()` and
+`ID()`; the message and inner error are not compared. For any other target
+it returns false, and `errors.Is` carries on down the chain, so plain
+sentinel errors wrapped inside an Exception are still found. This makes an
+Exception usable as a sentinel:
 
 ```go
-exc := ex.New(ex.ExTypeIncorrectData, 400, "Validation failed")
+// errors.Is matches any Exception with the same Code and ID.
+var ErrNotFound = ex.New(ex.ExTypeIncorrectData, 404, "not found")
+
+func find(name string) error {
+	return ex.New(ex.ExTypeIncorrectData, 404, "user "+name+" not found")
+}
+
+err := fmt.Errorf("handler: %w", find("ada"))
+
+fmt.Println(errors.Is(err, ErrNotFound))                                         // true: same Code and ID; message ignored
+fmt.Println(errors.Is(err, ex.New(ex.ExTypeIncorrectData, 400, "not found")))    // false: different ID
+fmt.Println(errors.Is(err, ex.New(ex.ExTypePermissionDenied, 404, "not found"))) // false: different Code
 ```
 
-**Parameters:**
-- `code`: One of the predefined `ExType` constants
-- `id`: Numeric identifier (typically HTTP status code)
-- `message`: Human-readable error description
+`Exception` cannot be compared with `==` (it does not compile). The inner
+error may be of a type that panics when compared, so comparison goes
+through `Is` instead.
 
-### Exception Methods
+## Error chains
 
-#### `Code() ExType`
-Returns the exception type code.
-
-#### `ID() int`
-Returns the numeric identifier.
-
-#### `Message() string`
-Returns the error message.
-
-#### `InnerError() error`
-Returns the wrapped inner error, or `nil` if none.
-
-#### `WithInnerError(err error) Exception`
-Returns a new Exception with the specified inner error. This method preserves immutability by creating a copy.
+An inner error can itself be an `Exception`:
 
 ```go
-original := ex.New(ex.ExTypeApplicationFailure, 500, "Server error")
-withInner := original.WithInnerError(dbError)
-// original remains unchanged
-```
-
-#### `Error() string`
-Implements the `error` interface. Formatting rules:
-
-- If both the message and the inner error's `Error()` string are non-empty, the result is `"message: innerError"`.
-- If the message is empty but a non-nil inner error is present, the inner error's `Error()` string is returned on its own (no leading colon).
-- Otherwise the message alone is returned.
-
-The inner error remains retrievable via `Unwrap` and `InnerError` even when it contributes nothing to the `Error()` string (e.g. its `Error()` returned `""`).
-
-#### `Unwrap() error`
-Implements error unwrapping for `errors.Is` and `errors.As` compatibility.
-
-### ExType Methods
-
-#### `String() string`
-Returns a string representation of the error type for debugging.
-
-```go
-fmt.Println(ex.ExTypeIncorrectData.String()) // Output: "IncorrectData"
-```
-
-## 🔄 Error Chaining
-
-The library supports full error chaining compatible with Go's standard error handling:
-
-```go
-// Create error chain
 rootCause := errors.New("network timeout")
-middleErr := ex.New(ex.ExTypeApplicationFailure, 503, "Service unavailable").
-    WithInnerError(rootCause)
-topErr := ex.New(ex.ExTypeIncorrectData, 400, "Request failed").
-    WithInnerError(middleErr)
+middle := ex.New(ex.ExTypeApplicationFailure, 503, "service unavailable").
+	WithInnerError(rootCause)
+top := ex.New(ex.ExTypeIncorrectData, 400, "request failed").
+	WithInnerError(middle)
 
-// Traverse the chain
-if errors.Is(topErr, rootCause) {
-    fmt.Println("Network issue detected") // This will execute
+fmt.Println(top)                       // request failed: service unavailable: network timeout
+fmt.Println(errors.Is(top, rootCause)) // true
+
+// errors.As stops at the first Exception in the chain: the top one.
+var first ex.Exception
+if errors.As(top, &first) {
+	fmt.Printf("Top-level exception: %s\n", first.Message()) // Top-level exception: request failed
 }
 
-// Extract specific types
-var appErr ex.Exception
-if errors.As(topErr, &appErr) {
-    fmt.Printf("Application error: %s\n", appErr.Message())
-}
-```
-
-## 🎯 Best Practices
-
-### Error Code Selection
-
-Choose appropriate error codes for different scenarios:
-
-```go
-// Data validation errors
-ex.New(ex.ExTypeIncorrectData, 400, "Invalid email format")
-
-// Authentication errors
-ex.New(ex.ExTypeLoginRequired, 401, "Authentication required")
-
-// Authorization errors
-ex.New(ex.ExTypePermissionDenied, 403, "Insufficient permissions")
-
-// Application logic errors
-ex.New(ex.ExTypeApplicationFailure, 500, "Database connection failed")
-```
-
-### Error Wrapping
-
-Wrap errors to preserve context while maintaining the error chain:
-
-```go
-func processUser(id string) error {
-    user, err := database.GetUser(id)
-    if err != nil {
-        return ex.New(ex.ExTypeApplicationFailure, 500, "Failed to retrieve user").
-            WithInnerError(err)
-    }
-    // ... process user
-    return nil
+// To reach a deeper Exception, keep unwrapping.
+for err := error(top); err != nil; err = errors.Unwrap(err) {
+	var exc ex.Exception
+	if errors.As(err, &exc) && exc.Code() == ex.ExTypeApplicationFailure {
+		fmt.Printf("Found %s %d: %s\n", exc.Code(), exc.ID(), exc.Message()) // Found ApplicationFailure 503: service unavailable
+		break
+	}
 }
 ```
 
-### Error Handling
+## Performance
 
-Use Go's standard error handling patterns:
+Measured with `go test -bench . -benchmem -run '^$' -count 1` on an Intel
+Core Ultra 9 275HX, Go 1.26.0, linux/amd64. Each result is stored in a
+package-level variable so the compiler cannot remove the work.
 
-```go
-func handleError(err error) {
-    // Check for specific errors in the chain
-    if errors.Is(err, sql.ErrNoRows) {
-        // Handle not found
-        return
-    }
-    
-    // Extract exception information
-    var exc ex.Exception
-    if errors.As(err, &exc) {
-        log.Printf("Exception [%s:%d]: %s", exc.Code(), exc.ID(), exc.Message())
-        
-        // Handle by type
-        switch exc.Code() {
-        case ex.ExTypeLoginRequired:
-            // Redirect to login
-        case ex.ExTypePermissionDenied:
-            // Show access denied page
-        case ex.ExTypeIncorrectData:
-            // Show validation errors
-        default:
-            // Generic error handling
-        }
-    }
-}
-```
+| Benchmark | ns/op | B/op | allocs/op |
+|-----------|------:|-----:|----------:|
+| `New`, kept as an `Exception` | 0.83 | 0 | 0 |
+| `New`, returned as `error` | 25.3 | 64 | 1 |
+| `New(...).WithInnerError(err)`, returned as `error` | 29.2 | 64 | 1 |
+| `Error()`, no inner error | 1.42 | 0 | 0 |
+| `Error()`, with inner error | 31.9 | 48 | 1 |
+| `Unwrap()` | 0.76 | 0 | 0 |
+| `Code`, `ID`, `Message`, `InnerError` together | 2.68 | 0 | 0 |
+| `errors.Is(exc, target)` | 48.6 | 128 | 2 |
+| `errors.As(exc, &target)` | 94.2 | 128 | 2 |
+| For comparison: `errors.New`, returned as `error` | 14.5 | 16 | 1 |
+| For comparison: `fmt.Errorf("...: %w", err)` | 81.7 | 80 | 2 |
 
-## ⚡ Performance
+Creating an Exception does not allocate while it stays a concrete value,
+but returning it as an `error` moves it to the heap (one 64-byte
+allocation), as with any struct error type. `errors.Is` and `errors.As`
+allocate because their arguments are converted to interfaces.
 
-The library is designed to be lean on the hot path: no `fmt.Sprintf`, no
-reflection, and a struct small enough to stay on the stack when the compiler
-can prove it does not escape.
+## Non-goals and limitations
 
-### Benchmark Results
+- **No stack traces.** An Exception records what failed, not where.
+- **No formatting verbs.** There is no `Format` method; `%v`, `%s` and `%+v`
+  all print `Error()`.
+- **`errors.As` finds the outermost Exception.** To find a deeper one, walk
+  the chain as shown above.
+- **`Is` compares Code and ID only.** Two Exceptions with different
+  messages but the same Code and ID match.
 
-Representative numbers from `go test -bench=. -benchmem ./...`:
+## License
 
-```
-BenchmarkNew-24                    ~0.14 ns/op     0 B/op    0 allocs/op
-BenchmarkNewWithInnerError-24      ~0.14 ns/op     0 B/op    0 allocs/op
-BenchmarkErrorSimple-24            ~1.18 ns/op     0 B/op    0 allocs/op
-BenchmarkErrorWithInner-24        ~29    ns/op    48 B/op    1 allocs/op
-BenchmarkUnwrap-24                 ~0.11 ns/op     0 B/op    0 allocs/op
-BenchmarkWithInnerError-24         ~0.14 ns/op     0 B/op    0 allocs/op
-BenchmarkAccessors-24              ~0.14 ns/op     0 B/op    0 allocs/op
-```
-
-### ⚠️ A note on "zero allocation" claims
-
-The zero-alloc numbers above come from benchmarks that assign the result to
-`_`, keeping the `Exception` value on the stack. **In realistic use, returning
-an `Exception` through an `error` interface forces a heap allocation** because
-the concrete struct must be boxed into the interface header. For example:
-
-```go
-func DoThing() error {
-    return ex.New(ex.ExTypeIncorrectData, 400, "bad") // allocates at the return boundary
-}
-```
-
-You can see this yourself with `go test -gcflags='-m' -bench=BenchmarkNew`: the
-moment an `Exception` is assigned to a variable of type `error`, the escape
-analysis output will show the allocation. This is a property of Go interfaces,
-not of this library; the same cost applies to `errors.New`, `fmt.Errorf`, and
-every other error type.
-
-What this library **does** guarantee:
-
-- ✅ `Unwrap` and accessors (`Code`, `ID`, `Message`, `InnerError`) do not allocate.
-- ✅ `Error()` without an inner error does not allocate.
-- ⚡ `Error()` with an inner error performs a single string concatenation (one allocation), not the two allocations of `fmt.Errorf("%s: %w", …)`.
-- ✅ The struct itself is immutable and safe to share across goroutines.
-
-If a call site never converts the `Exception` to `error`, the creation stays
-on the stack and costs nothing extra.
-
-## 🧪 Testing
-
-The library includes comprehensive tests and supports easy testing of error conditions:
-
-```go
-func TestErrorHandling(t *testing.T) {
-    err := processData("invalid")
-    
-    // Test error type
-    var exc ex.Exception
-    require.True(t, errors.As(err, &exc))
-    assert.Equal(t, ex.ExTypeIncorrectData, exc.Code())
-    assert.Equal(t, 400, exc.ID())
-    
-    // Test error chain
-    assert.True(t, errors.Is(err, someSpecificError))
-}
-```
-
-### Running Tests
-
-```bash
-# Run all tests
-go test ./...
-
-# Run with coverage
-go test -cover ./...
-
-# Run with race detection
-go test -race ./...
-```
-
-## 🔧 Development
-
-### Prerequisites
-
-- Go 1.24 or later (matches `go.mod`)
-- Git
-
-### Building
-
-```bash
-# Clone the repository
-git clone https://github.com/bold-minds/ex.git
-cd ex
-
-# Run tests
-go test ./...
-
-# Build
-go build ./...
-```
-
-### Validation
-
-The project includes a comprehensive validation script:
-
-```bash
-# Run full validation pipeline
-./scripts/validate.sh
-
-# Run in CI mode
-./scripts/validate.sh ci
-```
-
-The validation includes:
-- Code formatting (`go fmt`)
-- Linting (`golangci-lint`)
-- Static analysis (`go vet`)
-- Unit tests with race detection
-- Coverage analysis
-- Documentation checks
-
-## 🤝 Contributing
-
-We welcome contributions! Please see our [Contributing Guidelines](CONTRIBUTING.md) for detailed information on:
-
-- Development setup and workflow
-- Code style and testing requirements
-- Pull request process
-- What types of contributions we're looking for
-
-For quick contributions: fork the repo, make your changes, add tests, and submit a PR!
-
-## 📄 License
-
-This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
-
-## 🔗 Related Projects
-
-- [Go errors package](https://pkg.go.dev/errors) - Go's standard error handling
-- [pkg/errors](https://github.com/pkg/errors) - Error handling primitives
-
----
-
-**Made with ❤️ for the Go community**
+MIT. See [LICENSE](LICENSE).
