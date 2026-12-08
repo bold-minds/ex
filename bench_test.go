@@ -8,135 +8,116 @@ import (
 	"github.com/bold-minds/ex"
 )
 
-// Benchmark exception creation
+// Results are stored in package-level sinks so the compiler cannot delete
+// the work being measured. Assigning to `_` let it remove New and the
+// accessors entirely, which is how 0.1 ns/op results appeared.
+var (
+	sinkExc  ex.Exception
+	sinkErr  error
+	sinkStr  string
+	sinkBool bool
+	sinkCode ex.ExType
+	sinkInt  int
+)
+
+// New kept as a concrete Exception value.
 func BenchmarkNew(b *testing.B) {
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
-		_ = ex.New(ex.ExTypeApplicationFailure, 500, "Internal server error")
+		sinkExc = ex.New(ex.ExTypeApplicationFailure, 500, "Internal server error")
 	}
 }
 
-// Benchmark exception creation with inner error
-func BenchmarkNewWithInnerError(b *testing.B) {
-	innerErr := errors.New("database connection failed")
-	b.ResetTimer()
+// New returned as an error, the way most code uses it: storing the struct
+// in an interface moves it to the heap.
+func BenchmarkNewAsError(b *testing.B) {
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
-		_ = ex.New(ex.ExTypeApplicationFailure, 500, "Service unavailable").WithInnerError(innerErr)
+		sinkErr = ex.New(ex.ExTypeApplicationFailure, 500, "Internal server error")
 	}
 }
 
-// Benchmark Error() method without inner error
+// New with an inner error, returned as an error.
+func BenchmarkNewWithInnerErrorAsError(b *testing.B) {
+	innerErr := errors.New("database connection failed")
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		sinkErr = ex.New(ex.ExTypeApplicationFailure, 500, "Service unavailable").WithInnerError(innerErr)
+	}
+}
+
+// Error() without an inner error returns the message as is.
 func BenchmarkErrorSimple(b *testing.B) {
 	exc := ex.New(ex.ExTypeApplicationFailure, 500, "Internal server error")
-	b.ResetTimer()
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
-		_ = exc.Error()
+		sinkStr = exc.Error()
 	}
 }
 
-// Benchmark Error() method with inner error (allocates due to fmt.Sprintf)
+// Error() with an inner error builds "message: inner" in one concatenation.
 func BenchmarkErrorWithInner(b *testing.B) {
 	innerErr := errors.New("database connection failed")
 	exc := ex.New(ex.ExTypeApplicationFailure, 500, "Service unavailable").WithInnerError(innerErr)
-	b.ResetTimer()
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
-		_ = exc.Error()
+		sinkStr = exc.Error()
 	}
 }
 
-// Benchmark Unwrap() method (should be zero-allocation)
 func BenchmarkUnwrap(b *testing.B) {
 	innerErr := errors.New("database connection failed")
 	exc := ex.New(ex.ExTypeApplicationFailure, 500, "Service unavailable").WithInnerError(innerErr)
-	b.ResetTimer()
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
-		_ = exc.Unwrap()
+		sinkErr = exc.Unwrap()
 	}
 }
 
-// Benchmark WithInnerError method
-func BenchmarkWithInnerError(b *testing.B) {
+func BenchmarkAccessors(b *testing.B) {
 	exc := ex.New(ex.ExTypeApplicationFailure, 500, "Service unavailable")
-	innerErr := errors.New("database connection failed")
-	b.ResetTimer()
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
-		_ = exc.WithInnerError(innerErr)
+		sinkCode = exc.Code()
+		sinkInt = exc.ID()
+		sinkStr = exc.Message()
+		sinkErr = exc.InnerError()
 	}
 }
 
-// Benchmark errors.Is compatibility
+func BenchmarkExTypeString(b *testing.B) {
+	exType := ex.ExTypeApplicationFailure
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		sinkStr = exType.String()
+	}
+}
+
+// errors.Is with an Exception target. Both Exceptions are converted to
+// error for the call.
 func BenchmarkErrorsIs(b *testing.B) {
 	target := ex.New(ex.ExTypeApplicationFailure, 500, "Service unavailable")
 	innerErr := errors.New("database connection failed")
 	exc := ex.New(ex.ExTypeApplicationFailure, 500, "Service unavailable").WithInnerError(innerErr)
-	b.ResetTimer()
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
-		_ = errors.Is(exc, target)
+		sinkBool = errors.Is(exc, target)
 	}
 }
 
-// Benchmark errors.As compatibility
+// errors.As into an Exception.
 func BenchmarkErrorsAs(b *testing.B) {
 	innerErr := errors.New("database connection failed")
 	exc := ex.New(ex.ExTypeApplicationFailure, 500, "Service unavailable").WithInnerError(innerErr)
-	b.ResetTimer()
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
 		var target ex.Exception
-		_ = errors.As(exc, &target)
+		sinkBool = errors.As(exc, &target)
 	}
 }
 
-// Benchmark exception type operations
-func BenchmarkExTypeString(b *testing.B) {
-	exType := ex.ExTypeApplicationFailure
-	b.ResetTimer()
-	b.ReportAllocs()
-	for i := 0; i < b.N; i++ {
-		_ = exType.String()
-	}
-}
-
-// Benchmark accessor methods
-func BenchmarkAccessors(b *testing.B) {
-	exc := ex.New(ex.ExTypeApplicationFailure, 500, "Service unavailable")
-	b.ResetTimer()
-	b.ReportAllocs()
-	for i := 0; i < b.N; i++ {
-		_ = exc.Code()
-		_ = exc.ID()
-		_ = exc.Message()
-		_ = exc.InnerError()
-	}
-}
-
-// Benchmark comparison with standard errors
-func BenchmarkStandardError(b *testing.B) {
-	b.ReportAllocs()
-	for i := 0; i < b.N; i++ {
-		_ = errors.New("Internal server error")
-	}
-}
-
-// Benchmark comparison with fmt.Errorf
-func BenchmarkFmtErrorf(b *testing.B) {
-	innerErr := errors.New("database connection failed")
-	b.ResetTimer()
-	b.ReportAllocs()
-	for i := 0; i < b.N; i++ {
-		_ = fmt.Errorf("Service unavailable: %w", innerErr)
-	}
-}
-
-// Benchmark error chain traversal
+// Error() and Unwrap down a chain of five Exceptions over a plain error.
 func BenchmarkErrorChainTraversal(b *testing.B) {
-	// Create a chain of 5 errors
 	innerErr := errors.New("root cause")
 	exc1 := ex.New(ex.ExTypeIncorrectData, 400, "Level 1").WithInnerError(innerErr)
 	exc2 := ex.New(ex.ExTypeApplicationFailure, 500, "Level 2").WithInnerError(exc1)
@@ -144,14 +125,28 @@ func BenchmarkErrorChainTraversal(b *testing.B) {
 	exc4 := ex.New(ex.ExTypeApplicationFailure, 500, "Level 4").WithInnerError(exc3)
 	finalExc := ex.New(ex.ExTypeApplicationFailure, 500, "Level 5").WithInnerError(exc4)
 
-	b.ResetTimer()
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
-		// Traverse the error chain
 		current := error(finalExc)
 		for current != nil {
-			_ = current.Error()
+			sinkStr = current.Error()
 			current = errors.Unwrap(current)
 		}
+	}
+}
+
+// For comparison: the standard library equivalents, also kept in sinks.
+func BenchmarkStdErrorsNew(b *testing.B) {
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		sinkErr = errors.New("Internal server error")
+	}
+}
+
+func BenchmarkStdFmtErrorf(b *testing.B) {
+	innerErr := errors.New("database connection failed")
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		sinkErr = fmt.Errorf("Service unavailable: %w", innerErr)
 	}
 }

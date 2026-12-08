@@ -1,3 +1,9 @@
+// Package ex provides structured, chainable errors for Go.
+//
+// An Exception carries a category (ExType), a numeric ID such as an HTTP
+// status, a message and an optional inner error. It is an immutable value
+// that works with errors.Is, errors.As and errors.Unwrap; Is matches two
+// Exceptions when their Code and ID are equal.
 package ex
 
 import (
