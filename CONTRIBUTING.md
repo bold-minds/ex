@@ -6,9 +6,9 @@ Thank you for your interest in contributing! We welcome contributions that impro
 
 ### Prerequisites
 
-- **Go 1.22+**
+- **Go 1.24+** (the version in `go.mod`)
 - **Git**
-- **golangci-lint** (optional, for comprehensive linting)
+- **golangci-lint** v2 (optional; CI runs v2.15.0 with `.golangci.yml`)
 
 ### Development Setup
 
